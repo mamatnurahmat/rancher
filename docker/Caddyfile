@@ -1,0 +1,14 @@
+k8s.local {
+
+    reverse_proxy rancher:80
+
+    tls internal
+
+    encode gzip
+}
+
+nginx.local {
+    reverse_proxy 172.18.0.2:30605
+    tls internal
+    encode gzip
+}

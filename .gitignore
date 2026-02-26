@@ -1,0 +1,11 @@
+# Ignore backup files
+docker/backups/*.tar.gz
+
+# Keep the backups directory but ignore contents
+docker/backups/*
+!docker/backups/.gitignore
+
+# Optional: Ignore other dynamic data
+docker/caddy_data/
+docker/caddy_config/
+*.log

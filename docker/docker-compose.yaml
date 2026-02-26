@@ -1,0 +1,38 @@
+version: "3.9"
+
+services:
+  rancher:
+    image: rancher/rancher:v2.13.3
+    container_name: rancher
+    restart: always
+    expose:
+      - "80"
+    volumes:
+      - rancher-data:/var/lib/rancher
+    privileged: true
+    networks:
+      - rancher-net
+
+  caddy:
+    image: caddy:2
+    container_name: caddy
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - rancher-net
+
+volumes:
+  rancher-data:
+  caddy-data:
+  caddy-config:
+
+
+networks:
+  rancher-net:
+    driver: bridge
