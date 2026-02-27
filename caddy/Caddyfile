@@ -8,7 +8,7 @@ k8s.local {
 }
 
 nginx.local {
-    reverse_proxy 172.18.0.2:30605
+    reverse_proxy 172.20.0.2:30656
     tls internal
     encode gzip
 }

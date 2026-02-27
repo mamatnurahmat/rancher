@@ -6,14 +6,12 @@ Proyek ini merupakan ekosistem manajemen infrastruktur berbasis **Rancher** yang
 
 ## 🏗️ Arsitektur Proyek
 
-Ekosistem ini dirancang untuk kemudahan operasional (Day 2 Operations) dengan komponen utama sebagai berikut:
+Ekosistem ini dirancang untuk kemudahan operasional (Day 2 Operations) dan telah dipisahkan menjadi dua layanan utama yang terhubung dalam satu jaringan virtual Docker yang sama (`rancher-shared-net`). Komponen utamanya adalah:
 
 | Komponen | Deskripsi | Status |
 | :--- | :--- | :--- |
 | **Rancher Server** | Core Management UI & Backend (Docker Stateful) | ✅ Active |
 | **Caddy Server** | Reverse Proxy & SSL Automation (Auto HTTPS) | ✅ Active |
-| **Backup System** | Script otomatisasi cadangan data volume | ✅ Ready |
-| **Kernel Prep** | Script optimasi host kernel untuk K3s/Rancher | ✅ Ready |
 
 ---
 
@@ -21,13 +19,12 @@ Ekosistem ini dirancang untuk kemudahan operasional (Day 2 Operations) dengan ko
 
 ```text
 .
-├── docker/                 # Konfigurasi Utama Rancher Management
-│   ├── backups/            # Penyimpanan file tarball backup
-│   ├── docker-compose.yaml # Definisi stack Rancher & Caddy
-│   ├── Caddyfile           # Konfigurasi Reverse Proxy & Domain
-│   ├── setup-rancher-*.sh  # Helper: Persiapan Modul Kernel
-│   ├── rancher-backup.sh   # Helper: Script Backup Data
-│   └── rancher-restore.sh  # Helper: Script Restore Data
+├── caddy/                  # Konfigurasi Reverse Proxy (Caddy)
+│   ├── docker-compose.yaml # Definisi stack Caddy
+│   └── Caddyfile           # Konfigurasi domain dan reverse proxy
+├── rancher/                # Konfigurasi Rancher Management
+│   ├── .env                # File environment (e.g. CATTLE_BOOTSTRAP_PASSWORD)
+│   └── docker-compose.yaml # Definisi stack Rancher
 └── README.md               # Dokumentasi Utama (File ini)
 ```
 
@@ -35,30 +32,33 @@ Ekosistem ini dirancang untuk kemudahan operasional (Day 2 Operations) dengan ko
 
 ## 🚀 Panduan Operasional
 
-Detail instruksi untuk setiap bagian dapat ditemukan pada file dokumentasi spesifik di dalam direktori `docker/`:
+Detail instruksi untuk setiap bagian dapat ditemukan pada file dokumentasi spesifik di masing-masing direktori:
 
-1.  **[Setup & Deployment](./docker/README.md)**
-    *   Cara menjalankan stack menggunakan Docker Compose.
-    *   Persiapan modul kernel yang didefinisikan di `setup-rancher-modules.sh`.
-    *   Troubleshooting masalah umum (iptables, etcd loop).
+1.  **[Rancher Setup](./rancher/README.md)**
+    *   Cara menjalankan Rancher Server.
+    *   Konfigurasi environment variable.
 
-2.  **[Backup & Disaster Recovery](./docker/README_BACKUP.md)**
-    *   Panduan melakukan backup rutin data Rancher.
-    *   Prosedur pemulihan (restore) jika terjadi kegagalan sistem.
-
-3.  **[Service Exposure & Domain](./docker/README_EXPOSURE.md)**
-    *   Cara mengekspos service Kubernetes (NodePort) ke domain publik.
-    *   Konfigurasi Caddy untuk handling SSL otomatis.
+2.  **[Caddy Setup](./caddy/README.md)**
+    *   Cara menjalankan Caddy Server.
+    *   Konfigurasi routing ke layanan di dalam network.
 
 ---
 
 ## 🛠️ Persiapan Sistem (Quick Start)
 
-Sebelum memulai, pastikan modul kernel host sudah siap:
+Untuk memulai keseluruhan stack, ikuti langkah-langkah berikut:
 
+**1. Menjalankan Rancher Server**
 ```bash
-cd docker
-sudo ./setup-rancher-modules.sh
+cd rancher
+# Pastikan file .env sudah disesuaikan
+docker compose up -d
+```
+
+**2. Menjalankan Caddy Server**
+```bash
+cd ../caddy
+# Pastikan Caddyfile sudah disesuaikan
 docker compose up -d
 ```
 
@@ -71,4 +71,4 @@ docker compose up -d
 
 ---
 **Created by:** Antigravity AI for USER.
-**Last Updated:** 2026-02-26
+**Last Updated:** 2026-02-27

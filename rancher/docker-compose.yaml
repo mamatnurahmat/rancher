@@ -1,0 +1,29 @@
+services:
+  rancher:
+    image: rancher/rancher:v2.13.3
+    container_name: rancher
+    restart: always
+    environment:
+      - CATTLE_BOOTSTRAP_PASSWORD=${CATTLE_BOOTSTRAP_PASSWORD}
+    expose:
+      - "80"
+      - "443"
+    volumes:
+      - rancher-data:/var/lib/rancher
+    privileged: true
+    networks:
+      rancher-shared-net:
+        ipv4_address: 172.20.0.2
+
+volumes:
+  rancher-data:
+
+
+networks:
+  rancher-shared-net:
+    name: rancher-shared-net
+    driver: bridge
+    ipam:
+      driver: default
+      config:
+        - subnet: 172.20.0.0/16
