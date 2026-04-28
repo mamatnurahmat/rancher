@@ -1,0 +1,16 @@
+cat /etc/rancher/rke2/config.yaml.d/agent-back01.yaml 
+server: https://193.6.2.111:9345
+#server: https://193.6.2.4:9345
+token: cHJvZHVjdGlvbi11Cg==
+node-name: node-back001
+node-label:
+  - "nodetype=back"
+kubelet-arg:
+  - "max-pods=750"
+#  - "resolv-conf=/etc/resolv.conf"
+debug: true
+#curl -sfL https://get.rke2.io | INSTALL_RKE2_CHANNEL=stable INSTALL_RKE2_TYPE=agent sh -
+#systemctl enable rke2-agent
+#systemctl start rke2-agent
+#check
+#systemctl status rke2-agent || journalctl -u rke2-agent -f

@@ -1,0 +1,106 @@
+---
+# =============================================================
+# Step 1: Setup RKE2 Server
+# Host  : 193.6.2.4 (node-kube001)
+# User  : mamat
+# =============================================================
+
+- name: "Step 1 - Setup RKE2 Server"
+  hosts: 193.6.2.4
+  remote_user: mamat
+  become: yes
+
+  vars:
+    rke2_config_dir: /etc/rancher/rke2/config.yaml.d
+    rke2_config_file: /etc/rancher/rke2/config.yaml.d/server-kube.yaml
+    rke2_token: "cHJvZHVjdGlvbi11Cg=="
+
+  tasks:
+    # -------------------------------------------------------
+    # 1. Pre-requisites
+    # -------------------------------------------------------
+    - name: Create rke2 config directory
+      file:
+        path: "{{ rke2_config_dir }}"
+        state: directory
+        mode: '0755'
+
+    # -------------------------------------------------------
+    # 2. Deploy server config
+    # -------------------------------------------------------
+    - name: Deploy rke2 server config (server-kube.yaml)
+      copy:
+        dest: "{{ rke2_config_file }}"
+        mode: '0644'
+        content: |
+          token: {{ rke2_token }}
+          write-kubeconfig-mode: "0644"
+          node-name: node-kube001
+          node-label:
+            - "nodetype=kube"
+          service-node-port-range: "8000-9600"
+          kube-controller-manager-arg:
+            - "node-cidr-mask-size=23"
+          kubelet-arg:
+            - "max-pods=750"
+          cluster-cidr: 10.42.0.0/16
+          service-cidr: 10.43.0.0/16
+          cluster-domain: "cluster.local"
+          etcd-snapshot-schedule-cron: '0 */5 * * *'
+          etcd-snapshot-retention: 5
+          debug: true
+          disable:
+            - rke2-ingress-nginx
+
+    # -------------------------------------------------------
+    # 3. Install RKE2 server
+    # -------------------------------------------------------
+    - name: Download RKE2 install script
+      get_url:
+        url: https://get.rke2.io
+        dest: /tmp/install-rke2.sh
+        mode: '0755'
+
+    - name: Install RKE2 server
+      shell: /tmp/install-rke2.sh
+      environment:
+        INSTALL_RKE2_CHANNEL: stable
+        INSTALL_RKE2_TYPE: server
+      args:
+        creates: /usr/local/bin/rke2
+
+    # -------------------------------------------------------
+    # 4. Enable & start service
+    # -------------------------------------------------------
+    - name: Enable and start rke2-server service
+      systemd:
+        name: rke2-server
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+    # -------------------------------------------------------
+    # 5. Wait for node-token, then fetch to control node
+    # -------------------------------------------------------
+    - name: Wait for node-token to be generated
+      wait_for:
+        path: /var/lib/rancher/rke2/server/node-token
+        timeout: 120
+
+    - name: Fetch node-token to control node (/tmp/rke2-node-token)
+      fetch:
+        src: /var/lib/rancher/rke2/server/node-token
+        dest: /tmp/rke2-node-token
+        flat: yes
+
+    # -------------------------------------------------------
+    # 6. Verify
+    # -------------------------------------------------------
+    - name: Check rke2-server status
+      command: systemctl status rke2-server
+      register: server_status
+      changed_when: false
+
+    - name: Show rke2-server status
+      debug:
+        msg: "{{ server_status.stdout_lines }}"

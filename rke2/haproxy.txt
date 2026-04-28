@@ -1,0 +1,233 @@
+cat /etc/haproxy/haproxy-2.8.4.conf
+#===============================================
+# cp v1-haproxy-2.8.4.conf /etc/haproxy/haproxy-2.8.4.conf
+# /opt/haproxy-2.8.4/sbin/haproxy -c -V -f v1-haproxy-2.8.4.conf
+# cp  /etc/haproxy/haproxy-2.8.4.conf
+# systemctl restart haproxy-2.8.4.service
+# systemctl status haproxy-2.8.4.service
+#===============================================
+
+#===============================================
+# HAProxy Configuration for QOIN Services
+#===============================================
+
+#===============================================
+# GLOBAL CONFIGURATION
+#===============================================
+global
+    # Logging Configuration
+    log         127.0.0.1 local2 info
+    
+    # Security & Chroot
+    chroot      /var/lib/haproxy
+    user        haproxy
+    group       haproxy
+    
+    # Performance Settings
+    maxconn     4096
+    nbthread    4
+    cpu-map     auto:1/1-4 0-3
+    daemon
+    
+    # SSL/TLS Security Settings
+    ssl-default-bind-options no-sslv3 no-tlsv10 no-tlsv11 no-tls-tickets
+    ssl-default-bind-ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-SHA384:ECDHE-RSA-AES256-SHA384:ECDHE-ECDSA-AES128-SHA256:ECDHE-RSA-AES128-SHA256
+    
+    # CrowdSec Integration
+    lua-prepend-path /usr/lib/crowdsec/lua/haproxy/?.lua
+    lua-load /usr/lib/crowdsec/lua/haproxy/crowdsec.lua
+    setenv CROWDSEC_CONFIG /etc/crowdsec/bouncers/crowdsec-haproxy-bouncer.conf
+
+#===============================================
+# DEFAULT SETTINGS
+#===============================================
+defaults
+    mode                http
+    log                 global
+    option              httplog
+    
+    # Timeout Configuration
+    timeout connect     10s
+    timeout client      60s
+    timeout server      60s
+    timeout tunnel      60s
+
+#===============================================
+# MAIN FRONTEND - HTTP/HTTPS TRAFFIC
+#===============================================
+frontend http-in
+    # Port Binding
+    bind *:80
+    bind *:443 ssl crt /var/ssl/wildcard.qoin.id/wildcard.qoin.id.pem crt /var/ssl/wildcard.qoinpayout.id/wildcard.qoinpayout.id.pem crt /var/ssl/wildcard.qoinservice.id/wildcard.qoinservice.id.pem alpn h2,http/1.1
+    
+    # HTTP Options
+    option forwardfor
+    
+    # CrowdSec Security Integration
+    stick-table type ip size 10k expire 30m
+    http-request lua.crowdsec_allow
+    http-request track-sc0 src if { var(req.remediation) -m str "captcha-allow" }
+    http-request redirect location %[var(req.redirect_uri)] if { var(req.remediation) -m str "captcha-allow" }
+    http-request use-service lua.reply_captcha if { var(req.remediation) -m str "captcha" }
+    http-request use-service lua.reply_ban if { var(req.remediation) -m str "ban" }
+    
+    # ModSecurity Integration
+    filter spoe engine modsecurity config /etc/haproxy/spoe-modsecurity.conf
+    http-request deny if { var(txn.modsec.code) -m int gt 0 }
+    
+    # HTTPS Redirect & Security Headers
+    http-request redirect scheme https unless { ssl_fc }
+    http-response set-header Strict-Transport-Security "max-age=16000000; preload;"
+    
+    # Host-based Routing Rules
+    acl digital-id         hdr(host) -i digital-id-api.qoin.id
+    acl e-wallet           hdr(host) -i e-wallet-api.qoin.id
+    acl loyalty            hdr(host) -i loyalty-api.qoin.id
+    acl saas               hdr(host) -i saas-api.qoin.id
+    acl service            hdr(host) -i api.qoinservice.id
+    acl mini               hdr(host) -i mini-api.qoin.id
+    acl next-gen           hdr(host) -i next-gen-e-wallet-api.qoin.id
+    acl next-gen-alto      hdr(host) -i alt.qoin.id
+    acl payout-saas        hdr(host) -i saas-api.qoinpayout.id
+    
+    # Path-based Routing Rules
+    acl saas_websocket     path_beg /ws
+    
+    # Backend Routing - Special routing for WebSocket first
+    use_backend backend_saas_websocket_servers  if saas saas_websocket
+    
+    # Backend Routing - Standard routing
+    use_backend backend_digital_id_servers      if digital-id
+    use_backend backend_e_wallet_servers        if e-wallet
+    use_backend backend_loyalty_servers         if loyalty
+    use_backend backend_saas_servers            if saas
+    use_backend backend_service_servers         if service
+    use_backend backend_mini_servers            if mini
+    use_backend backend_next_gen_servers        if next-gen
+    use_backend backend_next_gen_alto_servers   if next-gen-alto
+    use_backend backend_payout_saas_servers     if payout-saas
+
+#===============================================
+# STATISTICS FRONTEND
+#===============================================
+frontend stats
+    bind *:8404
+    
+    # Prometheus Metrics
+    http-request use-service prometheus-exporter if { path /metrics }
+    
+    # Statistics Configuration
+    stats enable
+    stats auth cehau37:kartini37
+    stats hide-version
+    stats show-node
+    stats refresh 60s
+    stats uri /stats
+
+#===============================================
+# BACKEND SERVERS - QOIN SERVICES
+#===============================================
+
+# Digital ID Service
+backend backend_digital_id_servers
+    balance roundrobin
+    option forwardfor
+    server digital-id-apigw01 193.6.2.3:8002 check
+    server digital-id-apigw02 193.6.2.7:8002 check
+
+# E-Wallet Service
+backend backend_e_wallet_servers
+    balance roundrobin
+    option forwardfor
+    server e-wallet-apigw01 193.6.2.3:8003 check
+    server e-wallet-apigw02 193.6.2.7:8003 check
+
+# Loyalty Service
+backend backend_loyalty_servers
+    balance roundrobin
+    option forwardfor
+    server loyalty-apigw01 193.6.2.3:8004 check
+    server loyalty-apigw02 193.6.2.7:8004 check
+
+# SaaS Service
+backend backend_saas_servers
+    balance roundrobin
+    option forwardfor
+    server saas-apigw01 193.6.2.3:8005 check
+    server saas-apigw02 193.6.2.7:8005 check
+
+# SaaS Service 
+backend backend_service_servers
+    balance roundrobin
+    option forwardfor
+    server service-apigw01 193.6.2.3:8005 check
+    server service-apigw02 193.6.2.7:8005 check
+
+# SaaS WebSocket Service (for /ws path)
+backend backend_saas_websocket_servers
+    balance roundrobin
+#    option forwardfor
+    # WebSocket specific timeouts
+    #timeout tunnel 3600s
+    server saas-websocket-01 193.6.2.3:8020 check
+
+# Mini Service
+backend backend_mini_servers
+    balance roundrobin
+    option forwardfor
+    server mini-apigw01 193.6.2.3:8019 check
+    server mini-apigw02 193.6.2.7:8019 check
+
+# Next Generation E-Wallet Service
+backend backend_next_gen_servers
+    balance roundrobin
+    option forwardfor
+    server next-gen-apigw01 193.6.2.3:8008 check
+    server next-gen-apigw02 193.6.2.7:8008 check
+
+# Next Generation Alto Service
+backend backend_next_gen_alto_servers
+    balance roundrobin
+    option forwardfor
+    server next-gen-alto-apigw01 193.6.2.3:8013 check
+    server next-gen-alto-apigw02 193.6.2.7:8013 check
+
+# Payout SaaS Service
+backend backend_payout_saas_servers
+    balance roundrobin
+    option forwardfor
+    server payout-saas-apigw01 193.6.2.3:8016 check
+    server payout-saas-apigw02 193.6.2.7:8016 check
+
+#===============================================
+# SECURITY & MONITORING BACKENDS
+#===============================================
+
+# ModSecurity SPOE Backend
+backend spoe-modsecurity
+    mode tcp
+    server modsec-spoa1 127.0.0.1:12345
+
+# CrowdSec Captcha Verifier
+backend captcha_verifier
+    server captcha_verifier www.google.com:443 check
+    # Alternative captcha services (commented out):
+    #server captcha_verifier www.recaptcha.net:443 check
+    #server hcaptcha_verifier hcaptcha.com:443 check
+    #server turnstile_verifier challenges.cloudflare.com:443 check
+
+# CrowdSec Local API
+backend crowdsec
+    server crowdsec 127.0.0.1:8080 check
+
+#===============================================
+# CONFIGURATION NOTES:
+#===============================================
+# 1. All services use round-robin load balancing
+# 2. Each service has 2 backend servers for high availability
+# 3. SSL certificates are configured for wildcard domains
+# 4. CrowdSec provides DDoS protection and bot mitigation
+# 5. ModSecurity provides WAF functionality
+# 6. Statistics are available on port 8404
+# 7. Prometheus metrics are exposed at /metrics endpoint
+# 8. Special routing: saas-api.qoin.id/ws -> 193.6.2.3:8020 (WebSocket)

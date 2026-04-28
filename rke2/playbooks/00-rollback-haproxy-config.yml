@@ -1,0 +1,152 @@
+---
+# =============================================================
+# Step 5: Rollback HAProxy Config (Manual Trigger)
+# Host  : 193.6.3.2 (haproxy)
+# User  : mamat
+# Gunakan playbook ini jika perlu manual rollback ke backup
+# tertentu setelah update config.
+#
+# Cara pakai:
+#   ansible-playbook 05-rollback-haproxy-config.yml
+#     -e "rollback_target=haproxy-2.8.4.conf.bak-20260428T100000"
+#
+# Atau untuk rollback ke backup TERBARU (latest):
+#   ansible-playbook 05-rollback-haproxy-config.yml
+#     -e "rollback_latest=true"
+# =============================================================
+
+- name: "Step 5 - Rollback HAProxy Config"
+  hosts: 193.6.3.2
+  remote_user: mamat
+  become: yes
+
+  vars:
+    haproxy_bin: /opt/haproxy-2.8.4/sbin/haproxy
+    haproxy_service: haproxy-2.8.4.service
+    haproxy_config: /etc/haproxy/haproxy-2.8.4.conf
+    haproxy_backup_dir: /etc/haproxy/backups
+    rollback_target: ""          # Isi nama file backup spesifik, atau kosongkan
+    rollback_latest: false        # Set true untuk rollback ke backup terbaru
+
+  tasks:
+    # -------------------------------------------------------
+    # 1. List semua backup yang tersedia
+    # -------------------------------------------------------
+    - name: Find all available backups
+      find:
+        paths: "{{ haproxy_backup_dir }}"
+        patterns: "haproxy-2.8.4.conf.bak-*"
+      register: backup_files
+
+    - name: Show all available backups
+      debug:
+        msg: "{{ backup_files.files | map(attribute='path') | list | sort }}"
+
+    - name: Fail if no backup found
+      fail:
+        msg: "No backup files found in {{ haproxy_backup_dir }}. Cannot rollback!"
+      when: backup_files.files | length == 0
+
+    # -------------------------------------------------------
+    # 2. Tentukan file backup target
+    # -------------------------------------------------------
+    - name: Set rollback file (latest backup)
+      set_fact:
+        rollback_file: "{{ (backup_files.files | sort(attribute='mtime') | last).path }}"
+      when: rollback_latest | bool or rollback_target == ""
+
+    - name: Set rollback file (specific target)
+      set_fact:
+        rollback_file: "{{ haproxy_backup_dir }}/{{ rollback_target }}"
+      when: not (rollback_latest | bool) and rollback_target != ""
+
+    - name: Show selected rollback file
+      debug:
+        msg: "Rolling back to: {{ rollback_file }}"
+
+    - name: Fail if rollback file does not exist
+      stat:
+        path: "{{ rollback_file }}"
+      register: rollback_stat
+
+    - name: Abort if rollback file not found
+      fail:
+        msg: "Rollback file not found: {{ rollback_file }}"
+      when: not rollback_stat.stat.exists
+
+    # -------------------------------------------------------
+    # 3. Backup config CURRENT sebelum rollback
+    # -------------------------------------------------------
+    - name: Backup current config before rollback
+      copy:
+        src: "{{ haproxy_config }}"
+        dest: "{{ haproxy_backup_dir }}/haproxy-2.8.4.conf.pre-rollback-{{ ansible_date_time.iso8601_basic_short }}"
+        remote_src: yes
+        mode: '0640'
+
+    # -------------------------------------------------------
+    # 4. Validate backup file sebelum di-restore
+    # -------------------------------------------------------
+    - name: Validate backup config (syntax check before restore)
+      command: "{{ haproxy_bin }} -c -V -f {{ rollback_file }}"
+      register: validate_result
+      failed_when: validate_result.rc != 0
+      changed_when: false
+
+    - name: Show validation result
+      debug:
+        msg: "{{ validate_result.stdout_lines }}"
+
+    # -------------------------------------------------------
+    # 5. Restore config dari backup
+    # -------------------------------------------------------
+    - name: Restore HAProxy config from backup
+      copy:
+        src: "{{ rollback_file }}"
+        dest: "{{ haproxy_config }}"
+        remote_src: yes
+        mode: '0640'
+        owner: root
+        group: root
+
+    # -------------------------------------------------------
+    # 6. Restart HAProxy dengan config lama
+    # -------------------------------------------------------
+    - name: Restart HAProxy service
+      systemd:
+        name: "{{ haproxy_service }}"
+        state: restarted
+
+    # -------------------------------------------------------
+    # 7. Health check setelah rollback
+    # -------------------------------------------------------
+    - name: Wait for HAProxy to be active after rollback
+      command: systemctl is-active {{ haproxy_service }}
+      register: health_check
+      retries: 5
+      delay: 5
+      until: health_check.stdout == "active"
+      failed_when: health_check.stdout != "active"
+      changed_when: false
+
+    - name: Show HAProxy status after rollback
+      command: systemctl status {{ haproxy_service }}
+      register: service_status
+      changed_when: false
+
+    - name: Display final status
+      debug:
+        msg: "{{ service_status.stdout_lines }}"
+
+    # -------------------------------------------------------
+    # 8. Summary rollback
+    # -------------------------------------------------------
+    - name: Rollback summary
+      debug:
+        msg:
+          - "========================================"
+          - "ROLLBACK COMPLETE"
+          - "Restored from : {{ rollback_file }}"
+          - "Active config : {{ haproxy_config }}"
+          - "Service status: {{ health_check.stdout }}"
+          - "========================================"

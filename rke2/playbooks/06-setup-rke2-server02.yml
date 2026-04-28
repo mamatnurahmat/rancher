@@ -1,0 +1,114 @@
+---
+# =============================================================
+# Step 6: Setup RKE2 Server02 (Join existing cluster)
+# Host  : 193.6.2.10 (node-kube002)
+# User  : mamat
+# NOTE  : Server01 (193.6.2.4) harus sudah running SEBELUM
+#         playbook ini dijalankan.
+#         Token diambil dari /tmp/rke2-node-token yang sudah
+#         di-fetch oleh playbook 01-setup-rke2-server01.yml
+# =============================================================
+
+- name: "Step 6 - Setup RKE2 Server02 (Join Cluster)"
+  hosts: 193.6.2.10
+  remote_user: mamat
+  become: yes
+
+  vars:
+    rke2_config_dir: /etc/rancher/rke2/config.yaml.d
+    rke2_config_file: /etc/rancher/rke2/config.yaml.d/server-kube.yaml
+    # Token diambil dari file yang di-fetch saat setup server01
+    rke2_token: "cHJvZHVjdGlvbi11Cg=="
+    # Server01 sebagai join endpoint
+    rke2_server_url: "https://193.6.2.4:9345"
+
+  tasks:
+    # -------------------------------------------------------
+    # 1. Pre-requisites
+    # -------------------------------------------------------
+    - name: Create rke2 config directory
+      file:
+        path: "{{ rke2_config_dir }}"
+        state: directory
+        mode: '0755'
+
+    # -------------------------------------------------------
+    # 2. Deploy server02 config (join cluster)
+    # -------------------------------------------------------
+    - name: Deploy rke2 server02 config (server-kube.yaml)
+      copy:
+        dest: "{{ rke2_config_file }}"
+        mode: '0644'
+        content: |
+          token: {{ rke2_token }}
+          # server endpoint untuk join cluster ke server01
+          server: {{ rke2_server_url }}
+          write-kubeconfig-mode: "0644"
+          node-name: node-kube002
+          node-label:
+            - "nodetype=kube"
+          service-node-port-range: "8000-9600"
+          kube-controller-manager-arg:
+            - "node-cidr-mask-size=23"
+          kubelet-arg:
+            - "max-pods=750"
+          cluster-cidr: 10.42.0.0/16
+          service-cidr: 10.43.0.0/16
+          cluster-domain: "cluster.local"
+          etcd-snapshot-schedule-cron: '0 */5 * * *'
+          etcd-snapshot-retention: 5
+          debug: true
+          disable:
+            - rke2-ingress-nginx
+
+    # -------------------------------------------------------
+    # 3. Install RKE2 server
+    # -------------------------------------------------------
+    - name: Download RKE2 install script
+      get_url:
+        url: https://get.rke2.io
+        dest: /tmp/install-rke2.sh
+        mode: '0755'
+
+    - name: Install RKE2 server (type=server untuk join etcd)
+      shell: /tmp/install-rke2.sh
+      environment:
+        INSTALL_RKE2_CHANNEL: stable
+        INSTALL_RKE2_TYPE: server
+      args:
+        creates: /usr/local/bin/rke2
+
+    # -------------------------------------------------------
+    # 4. Enable & start service
+    # -------------------------------------------------------
+    - name: Enable and start rke2-server service
+      systemd:
+        name: rke2-server
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+    # -------------------------------------------------------
+    # 5. Verify
+    # -------------------------------------------------------
+    - name: Check rke2-server status
+      command: systemctl status rke2-server
+      register: server_status
+      changed_when: false
+
+    - name: Show rke2-server status
+      debug:
+        msg: "{{ server_status.stdout_lines }}"
+
+    - name: Check node joined cluster (via kubectl)
+      command: >
+        /var/lib/rancher/rke2/bin/kubectl
+        --kubeconfig /etc/rancher/rke2/rke2.yaml
+        get nodes -o wide
+      register: node_list
+      changed_when: false
+      ignore_errors: yes
+
+    - name: Show cluster nodes
+      debug:
+        msg: "{{ node_list.stdout_lines }}"

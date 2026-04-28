@@ -1,0 +1,95 @@
+---
+# =============================================================
+# Step 4: Setup RKE2 Agent Front02
+# Host  : 193.6.2.7 (node-front002)
+# User  : mamat
+# Server (aktif): https://193.6.2.4:9345 (langsung ke rke2-server01)
+# Server (via LB): https://193.6.3.2:9345 (via HAProxy balancer)
+#   -> rke2-server01: 193.6.2.4:9345 (primary)
+#   -> rke2-server02: 193.6.2.10:9345 (backup)
+# Ubah rke2_server_url di vars untuk switch endpoint
+# =============================================================
+
+- name: "Step 2 - Setup RKE2 Agent Front"
+  hosts: 193.6.2.7
+  remote_user: mamat
+  become: yes
+
+  vars:
+    rke2_config_dir: /etc/rancher/rke2/config.yaml.d
+    rke2_config_file: /etc/rancher/rke2/config.yaml.d/agent-front02.yaml
+    # Endpoint aktif - langsung ke rke2-server01
+    rke2_server_url: "https://193.6.2.4:9345"
+    # Endpoint via HAProxy balancer (uncomment untuk aktifkan)
+    # rke2_server_url: "https://193.6.3.2:9345"
+    rke2_token: "cHJvZHVjdGlvbi11Cg=="
+
+  tasks:
+    # -------------------------------------------------------
+    # 1. Pre-requisites
+    # -------------------------------------------------------
+    - name: Create rke2 config directory
+      file:
+        path: "{{ rke2_config_dir }}"
+        state: directory
+        mode: '0755'
+
+    # -------------------------------------------------------
+    # 2. Deploy agent-front config
+    # -------------------------------------------------------
+    - name: Deploy rke2 agent-front config (agent-front.yaml)
+      copy:
+        dest: "{{ rke2_config_file }}"
+        mode: '0644'
+        content: |
+          # server endpoint aktif
+          server: {{ rke2_server_url }}
+          # Alternatif endpoint via HAProxy balancer (uncomment untuk aktifkan):
+          # server: https://193.6.3.2:9345
+          # server: https://193.6.2.4:9345  # langsung rke2-server01
+          # server: https://193.6.2.10:9345 # langsung rke2-server02
+          token: {{ rke2_token }}
+          node-name: node-front002
+          node-label:
+            - "nodetype=front"
+          kubelet-arg:
+            - "max-pods=750"
+
+    # -------------------------------------------------------
+    # 3. Install RKE2 agent
+    # -------------------------------------------------------
+    - name: Download RKE2 install script
+      get_url:
+        url: https://get.rke2.io
+        dest: /tmp/install-rke2.sh
+        mode: '0755'
+
+    - name: Install RKE2 agent
+      shell: /tmp/install-rke2.sh
+      environment:
+        INSTALL_RKE2_CHANNEL: stable
+        INSTALL_RKE2_TYPE: agent
+      args:
+        creates: /usr/local/bin/rke2
+
+    # -------------------------------------------------------
+    # 4. Enable & start service
+    # -------------------------------------------------------
+    - name: Enable and start rke2-agent service
+      systemd:
+        name: rke2-agent
+        state: started
+        enabled: yes
+        daemon_reload: yes
+
+    # -------------------------------------------------------
+    # 5. Verify
+    # -------------------------------------------------------
+    - name: Check rke2-agent status
+      command: systemctl status rke2-agent
+      register: agent_status
+      changed_when: false
+
+    - name: Show rke2-agent status
+      debug:
+        msg: "{{ agent_status.stdout_lines }}"
